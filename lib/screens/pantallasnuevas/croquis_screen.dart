@@ -25,6 +25,9 @@ class CroquisEscomScreen extends StatelessWidget {
   final VoidCallback onIrADirectorio;
   final ValueChanged<ProfesorDirectorio> onUbicarProfesor;
   final ValueChanged<String> onToggleFavorito;
+  final VoidCallback? onIrAPerfil;
+  final VoidCallback? onIrAFavoritos;
+  final List<Widget>? actions;
 
   const CroquisEscomScreen({
     super.key,
@@ -35,6 +38,9 @@ class CroquisEscomScreen extends StatelessWidget {
     required this.onIrADirectorio,
     required this.onUbicarProfesor,
     required this.onToggleFavorito,
+    this.onIrAPerfil,
+    this.onIrAFavoritos,
+    this.actions,
   });
 
   void _mostrarModalFavoritos(BuildContext context) {
@@ -291,6 +297,7 @@ class CroquisEscomScreen extends StatelessWidget {
             ),
           ],
         ),
+        actions: actions,
       ),
       body: Stack(
         children: [
@@ -812,7 +819,13 @@ class CroquisEscomScreen extends StatelessWidget {
                   heroTag: 'fab_favoritos',
                   tooltip: 'Favoritos',
                   backgroundColor: const Color(0xFF026AA7),
-                  onPressed: () => _mostrarModalFavoritos(context),
+                  onPressed: () {
+                    if (onIrAFavoritos != null) {
+                      onIrAFavoritos!();
+                    } else {
+                      _mostrarModalFavoritos(context);
+                    }
+                  },
                   child: const Icon(
                     Icons.star_rounded,
                     color: Color(0xFFFBBF24),
@@ -823,7 +836,13 @@ class CroquisEscomScreen extends StatelessWidget {
                   heroTag: 'fab_perfil',
                   tooltip: 'Perfil del Alumno',
                   backgroundColor: const Color(0xFF026AA7),
-                  onPressed: () => _mostrarModalPerfilAlumno(context),
+                  onPressed: () {
+                    if (onIrAPerfil != null) {
+                      onIrAPerfil!();
+                    } else {
+                      _mostrarModalPerfilAlumno(context);
+                    }
+                  },
                   child: const Icon(Icons.person_rounded, color: Colors.white),
                 ),
               ],

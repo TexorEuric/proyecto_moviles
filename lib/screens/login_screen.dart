@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:proyecto_moviles/data/app_data.dart';
 import 'package:proyecto_moviles/screens/alumno/mapa_screen.dart';
 import 'package:proyecto_moviles/screens/docente/docente_home_screen.dart';
+import 'package:proyecto_moviles/services/supabase_config.dart';
+import 'package:proyecto_moviles/services/supabase_service.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -36,18 +39,53 @@ class _LoginScreenState extends State<LoginScreen> {
       _isLoading = true;
     });
 
-    // Simulate authentication delay for mockup demonstration
+    final usuario = _userController.text.trim();
+    final password = _passwordController.text;
+
+    // Si Supabase está configurado y el usuario ingresó un correo electrónico,
+    // autenticamos directamente contra Supabase Auth + tabla `usuario`.
+    if (SupabaseConfig.isInitialized && usuario.contains('@')) {
+      try {
+        final perfil = await SupabaseService.iniciarSesion(
+          email: usuario,
+          password: password,
+        );
+        await AppData.sincronizarDesdeSupabase();
+
+        if (!mounted) return;
+        setState(() => _isLoading = false);
+
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(
+            builder: (_) =>
+                perfil.esProfesor ? const DocenteHomeScreen() : const MapaScreen(),
+          ),
+        );
+        return;
+      } catch (e) {
+        if (!mounted) return;
+        setState(() => _isLoading = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(SupabaseService.traducirError(e).message),
+            backgroundColor: const Color(0xFFDC2626),
+          ),
+        );
+        return;
+      }
+    }
+
+    // Modo demostración local (sin credenciales .env o usuarios cortos como "profesor")
     await Future.delayed(const Duration(milliseconds: 1200));
 
     if (!mounted) return;
-      setState(() => _isLoading = false);
-      // Autenticación simulada: usuarios que empiezan con "prof" entran como docente
-      final esDocente = _userController.text.trim().toLowerCase().startsWith('prof');
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(
-          builder: (_) => esDocente ? const DocenteHomeScreen() : const MapaScreen(),
-        ),
-      );
+    setState(() => _isLoading = false);
+    final esDocente = usuario.toLowerCase().startsWith('prof');
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(
+        builder: (_) => esDocente ? const DocenteHomeScreen() : const MapaScreen(),
+      ),
+    );
   }
 
   void _showHelpDialog() {
@@ -143,7 +181,9 @@ class _LoginScreenState extends State<LoginScreen> {
                               controller: _userController,
                               textInputAction: TextInputAction.next,
                               decoration: InputDecoration(
-                                hintText: 'Ej. Boleta o usuario',
+                                hintText: SupabaseConfig.isInitialized
+                                    ? 'Ej. correo@escom.ipn.mx'
+                                    : 'Ej. Boleta, usuario o correo',
                                 prefixIcon: const Icon(
                                   Icons.person_outline_rounded,
                                   color: Color(0xFF2563EB),

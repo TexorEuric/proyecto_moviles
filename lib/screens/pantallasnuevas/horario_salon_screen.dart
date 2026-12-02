@@ -189,7 +189,7 @@ class HorarioSalonScreen extends StatelessWidget {
                           style: TextStyle(
                             fontSize: 18,
                             fontWeight: FontWeight.w700,
-                            color: Colors.white.withOpacity(0.7),
+                            color: Colors.white.withValues(alpha: 0.7),
                           ),
                         ),
                       ],
@@ -201,7 +201,7 @@ class HorarioSalonScreen extends StatelessWidget {
                         vertical: 4,
                       ),
                       decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(0.12),
+                        color: Colors.white.withValues(alpha: 0.12),
                         borderRadius: BorderRadius.circular(30),
                       ),
                       child: DropdownButtonHideUnderline(
@@ -249,7 +249,7 @@ class HorarioSalonScreen extends StatelessWidget {
                         ),
                         Switch.adaptive(
                           value: espacio.estaLibre,
-                          activeColor: const Color(0xFF4ADE80),
+                          activeTrackColor: const Color(0xFF4ADE80),
                           onChanged: onToggleSalonLibre,
                         ),
                       ],

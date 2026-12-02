@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:proyecto_moviles/data/app_data.dart';
 import 'package:proyecto_moviles/screens/login_screen.dart';
+import 'package:proyecto_moviles/services/supabase_config.dart';
+import 'package:proyecto_moviles/services/supabase_service.dart';
 
 class PerfilScreen extends StatefulWidget {
   const PerfilScreen({super.key});
@@ -11,10 +13,12 @@ class PerfilScreen extends StatefulWidget {
 
 class _PerfilScreenState extends State<PerfilScreen> {
   final _nombre = TextEditingController(text: AppData.alumnoNombre);
-  final _usuario = TextEditingController();
+  final _usuario = TextEditingController(text: AppData.usuarioUsername.value);
   final _password = TextEditingController();
   bool _verPassword = false;
-  bool _tieneFoto = true; // placeholder: conectar con image_picker más adelante
+  bool _tieneFoto = AppData.usuarioFoto.value != null || true;
+  bool _guardandoDatos = false;
+  bool _guardandoPassword = false;
 
   @override
   void dispose() {
@@ -24,16 +28,84 @@ class _PerfilScreenState extends State<PerfilScreen> {
     super.dispose();
   }
 
-  void _actualizarPassword() {
-    FocusScope.of(context).unfocus();
-    final msg = _password.text.trim().length < 6
-        ? 'La contraseña debe tener al menos 6 caracteres'
-        : 'Contraseña actualizada';
-    if (_password.text.trim().length >= 6) _password.clear();
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  bool get _sesionRemotaActiva =>
+      SupabaseConfig.isInitialized &&
+      SupabaseService.usuarioAuthActual != null &&
+      (AppData.idUsuarioActual ?? 0) > 0;
+
+  void _mostrarSnack(String msg, {bool error = false}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(msg),
+        backgroundColor: error ? const Color(0xFFDC2626) : null,
+      ),
+    );
   }
 
-  void _cerrarSesion() {
+  Future<void> _guardarDatos() async {
+    FocusScope.of(context).unfocus();
+    final nuevoNombre = _nombre.text.trim();
+    final nuevoUsuario = _usuario.text.trim();
+
+    if (nuevoNombre.isEmpty) {
+      _mostrarSnack('El nombre no puede quedar vacío.', error: true);
+      return;
+    }
+
+    setState(() => _guardandoDatos = true);
+    try {
+      if (_sesionRemotaActiva) {
+        final actualizado = await SupabaseService.actualizarPerfilUsuario(
+          idUsuario: AppData.idUsuarioActual!,
+          nombre: nuevoNombre,
+          usuario: nuevoUsuario.isNotEmpty ? nuevoUsuario : null,
+        );
+        if (actualizado != null) {
+          AppData.alumnoNombre = actualizado.nombre;
+          AppData.usuarioUsername.value = actualizado.usuario;
+        }
+      } else {
+        AppData.alumnoNombre = nuevoNombre;
+        if (nuevoUsuario.isNotEmpty) {
+          AppData.usuarioUsername.value = nuevoUsuario;
+        }
+      }
+      _mostrarSnack('Datos de perfil actualizados.');
+    } catch (e) {
+      _mostrarSnack(SupabaseService.traducirError(e).message, error: true);
+    } finally {
+      if (mounted) setState(() => _guardandoDatos = false);
+    }
+  }
+
+  Future<void> _actualizarPassword() async {
+    FocusScope.of(context).unfocus();
+    final pass = _password.text.trim();
+    if (pass.length < 6) {
+      _mostrarSnack('La contraseña debe tener al menos 6 caracteres', error: true);
+      return;
+    }
+
+    setState(() => _guardandoPassword = true);
+    try {
+      if (SupabaseConfig.isInitialized &&
+          SupabaseService.usuarioAuthActual != null) {
+        await SupabaseService.actualizarContrasena(pass);
+      }
+      _password.clear();
+      _mostrarSnack('Contraseña actualizada');
+    } catch (e) {
+      _mostrarSnack(SupabaseService.traducirError(e).message, error: true);
+    } finally {
+      if (mounted) setState(() => _guardandoPassword = false);
+    }
+  }
+
+  Future<void> _cerrarSesion() async {
+    await SupabaseService.cerrarSesion();
+    AppData.limpiarSesion();
+    if (!mounted) return;
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute(builder: (_) => const LoginScreen()),
       (_) => false,
@@ -64,6 +136,8 @@ class _PerfilScreenState extends State<PerfilScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final correo = AppData.usuarioCorreo.value;
+
     return Scaffold(
       backgroundColor: Colors.white,
       appBar: AppBar(
@@ -82,10 +156,35 @@ class _PerfilScreenState extends State<PerfilScreen> {
         ),
       ),
       body: SafeArea(
-        child: ListView(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(20),
-          children: [
-            const Text('Datos', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600)),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text('Datos', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600)),
+                TextButton.icon(
+                  onPressed: _guardandoDatos ? null : _guardarDatos,
+                  icon: _guardandoDatos
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.save_outlined, size: 18, color: kAzul),
+                  label: const Text('Guardar datos', style: TextStyle(color: kAzul)),
+                ),
+              ],
+            ),
+            if (correo.isNotEmpty) ...[
+              const SizedBox(height: 2),
+              Text(
+                correo,
+                style: const TextStyle(fontSize: 13, color: Color(0xFF64748B)),
+              ),
+            ],
             _etiqueta('Nombre'),
             TextField(controller: _nombre, decoration: _deco()),
             _etiqueta('Usuario'),
@@ -111,8 +210,17 @@ class _PerfilScreenState extends State<PerfilScreen> {
                 const SizedBox(width: 10),
                 IconButton.filled(
                   style: IconButton.styleFrom(backgroundColor: kAzul),
-                  onPressed: _actualizarPassword,
-                  icon: const Icon(Icons.check, color: Colors.white),
+                  onPressed: _guardandoPassword ? null : _actualizarPassword,
+                  icon: _guardandoPassword
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(Icons.check, color: Colors.white),
                 ),
               ],
             ),
@@ -158,7 +266,7 @@ class _PerfilScreenState extends State<PerfilScreen> {
                 ),
               ],
             ),
-            const SizedBox(height: 40),
+            const SizedBox(height: 28),
             OutlinedButton.icon(
               onPressed: _cerrarSesion,
               icon: const Icon(Icons.logout, color: Color(0xFFDC2626)),
@@ -170,6 +278,7 @@ class _PerfilScreenState extends State<PerfilScreen> {
               ),
             ),
           ],
+        ),
         ),
       ),
     );

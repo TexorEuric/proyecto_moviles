@@ -1,11 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:proyecto_moviles/data/app_data.dart';
+import 'package:proyecto_moviles/screens/alumno/edificio_screen.dart';
 import 'package:proyecto_moviles/screens/alumno/horario_salon_screen.dart';
 import 'package:proyecto_moviles/screens/alumno/horarios_screen.dart';
+import 'package:proyecto_moviles/screens/alumno/mapa_screen.dart';
 import 'package:proyecto_moviles/screens/contenedor_interfaces_verdes.dart';
 import 'package:proyecto_moviles/screens/docente/actualizar_horario_screen.dart';
 import 'package:proyecto_moviles/screens/login_screen.dart';
+import 'package:proyecto_moviles/screens/pantallasnuevas/main.dart' as nuevas;
 import 'package:proyecto_moviles/screens/profesor/directorio_screen.dart';
+import 'package:proyecto_moviles/services/supabase_service.dart';
 
 class DocenteHomeScreen extends StatefulWidget {
   const DocenteHomeScreen({super.key});
@@ -22,7 +26,10 @@ class _DocenteHomeScreenState extends State<DocenteHomeScreen> {
     return '¡Buenas noches,';
   }
 
-  void _cerrarSesion() {
+  Future<void> _cerrarSesion() async {
+    await SupabaseService.cerrarSesion();
+    AppData.limpiarSesion();
+    if (!mounted) return;
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute(builder: (_) => const LoginScreen()),
       (_) => false,
@@ -31,6 +38,112 @@ class _DocenteHomeScreenState extends State<DocenteHomeScreen> {
 
   Future<void> _agregarCurso() async {
     final grupo = TextEditingController();
+    final materiasDb = AppData.materias.value;
+    final salonesDb = AppData.lugares.value.where((l) {
+      final t = (l['tipo'] ?? '').toString().toLowerCase();
+      return t == 'salon' || t == 'laboratorio';
+    }).toList();
+
+    if (materiasDb.isNotEmpty && salonesDb.isNotEmpty) {
+      int idMateriaSel = (materiasDb.first['id_materia'] as num).toInt();
+      int idLugarSel = (salonesDb.first['id_lugar'] as num).toInt();
+
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setDialogState) => AlertDialog(
+            title: const Text('Agregar curso'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    controller: grupo,
+                    maxLength: 5,
+                    textCapitalization: TextCapitalization.characters,
+                    decoration: const InputDecoration(
+                      labelText: 'Grupo (ej. 2CM2)',
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  DropdownButtonFormField<int>(
+                    initialValue: idMateriaSel,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'Materia'),
+                    items: [
+                      for (final m in materiasDb)
+                        DropdownMenuItem<int>(
+                          value: (m['id_materia'] as num).toInt(),
+                          child: Text(
+                            (m['nombre'] ?? '').toString(),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) setDialogState(() => idMateriaSel = v);
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<int>(
+                    initialValue: idLugarSel,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Salón / Laboratorio',
+                    ),
+                    items: [
+                      for (final l in salonesDb)
+                        DropdownMenuItem<int>(
+                          value: (l['id_lugar'] as num).toInt(),
+                          child: Text(
+                            SupabaseService.etiquetaLugar(l),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) setDialogState(() => idLugarSel = v);
+                    },
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancelar'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Agregar'),
+              ),
+            ],
+          ),
+        ),
+      );
+
+      final grupoClean = grupo.text.trim().toUpperCase();
+      if (ok == true && grupoClean.isNotEmpty) {
+        final matRow = materiasDb.firstWhere(
+          (m) => (m['id_materia'] as num).toInt() == idMateriaSel,
+        );
+        final lugRow = salonesDb.firstWhere(
+          (l) => (l['id_lugar'] as num).toInt() == idLugarSel,
+        );
+        AppData.cursos.value = [
+          ...AppData.cursos.value,
+          Curso(
+            grupoClean.length > 5 ? grupoClean.substring(0, 5) : grupoClean,
+            (matRow['nombre'] ?? '').toString(),
+            SupabaseService.nombreCortoLugar(lugRow),
+            idMateria: idMateriaSel,
+            idLugar: idLugarSel,
+          ),
+        ];
+      }
+      return;
+    }
+
     final materia = TextEditingController();
     final lugar = TextEditingController();
     final ok = await showDialog<bool>(
@@ -146,7 +259,7 @@ class _DocenteHomeScreenState extends State<DocenteHomeScreen> {
                               cubiculo.toUpperCase().startsWith('SAL')
                           ? cubiculo
                           : 'SALÓN $cubiculo',
-                      profesor: 'Juan Pérez',
+                      profesor: AppData.docenteNombre.value,
                     ),
                   ),
                 ),
@@ -275,6 +388,47 @@ class _DocenteHomeScreenState extends State<DocenteHomeScreen> {
               ),
             ],
           ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: _botonAccesoRapido(
+                  icon: Icons.domain_rounded,
+                  titulo: 'Vista por Edificio',
+                  subtitulo: 'Pisos y aulas',
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => const VistaPorEdificioScreen(),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _botonAccesoRapido(
+                  icon: Icons.map_rounded,
+                  titulo: 'Croquis ESCOM',
+                  subtitulo: 'Mampara oficial',
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => const MapaScreen(),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          _botonAccesoRapido(
+            icon: Icons.hub_rounded,
+            titulo: 'Hub Integral ESCOM (Nuevas Pantallas)',
+            subtitulo: 'Croquis oficial mampara física, vista por edificio y directorio',
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => const nuevas.HubPrincipalUnificado(),
+              ),
+            ),
+          ),
         ],
       ),
     );
@@ -362,9 +516,12 @@ class _DocenteHomeScreenState extends State<DocenteHomeScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Expanded(
-                    child: Text(
-                      '$_saludo\nprofesor Juan P.!',
-                      style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w600, height: 1.2),
+                    child: ValueListenableBuilder<String>(
+                      valueListenable: AppData.docenteNombre,
+                      builder: (_, nombreDocente, _) => Text(
+                        '$_saludo\nProf. $nombreDocente!',
+                        style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w600, height: 1.2),
+                      ),
                     ),
                   ),
                   Column(
@@ -376,8 +533,9 @@ class _DocenteHomeScreenState extends State<DocenteHomeScreen> {
                           libre ? Estado.libre.color.withValues(alpha: 0.4) : const Color(0xFFCBD5E1),
                         ),
                         trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
-                        onChanged: (v) =>
-                            AppData.docenteEstado.value = v ? Estado.libre : Estado.ocupado,
+                        onChanged: (v) => AppData.actualizarEstadoDocente(
+                          v ? Estado.libre : Estado.ocupado,
+                        ),
                       ),
                       Text(
                         libre ? 'Estoy Libre' : 'No disponible',
@@ -446,7 +604,7 @@ class _DocenteHomeScreenState extends State<DocenteHomeScreen> {
     final sel = e == actual;
     return InkWell(
       borderRadius: BorderRadius.circular(10),
-      onTap: () => AppData.docenteEstado.value = e,
+      onTap: () => AppData.actualizarEstadoDocente(e),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         decoration: BoxDecoration(
@@ -518,7 +676,7 @@ class _DocenteHomeScreenState extends State<DocenteHomeScreen> {
                     c.lugar.toUpperCase().startsWith('LAB')
                 ? c.lugar
                 : 'SALÓN ${c.lugar}',
-            profesor: 'Juan Pérez',
+            profesor: AppData.docenteNombre.value,
             materia: c.materia,
           ),
         ),
@@ -573,97 +731,140 @@ class _DocenteHomeScreenState extends State<DocenteHomeScreen> {
     );
   }
 
+  (String dia, Slot slot)? _encontrarProximaClase() {
+    const ordenDias = ['LUNES', 'MARTES', 'MIÉRCOLES', 'JUEVES', 'VIERNES'];
+    final now = DateTime.now();
+    final minAhora = now.hour * 60 + now.minute;
+    final idxHoy = (now.weekday >= 1 && now.weekday <= 5) ? now.weekday - 1 : 0;
+
+    // Primero busca una clase hoy que aún no haya terminado
+    if (now.weekday >= 1 && now.weekday <= 5) {
+      final diaHoy = ordenDias[idxHoy];
+      final clasesHoy = (AppData.horario[diaHoy] ?? const <Slot>[])
+          .where((s) => s.tipo == TipoSlot.clase)
+          .toList()
+        ..sort((a, b) => a.minutos.compareTo(b.minutos));
+      for (final s in clasesHoy) {
+        if (s.minutos + 90 >= minAhora) {
+          return (diaHoy, s);
+        }
+      }
+    }
+
+    // Si ya no hay clases hoy, busca la primera clase de los siguientes días
+    for (int offset = 1; offset <= ordenDias.length; offset++) {
+      final dia = ordenDias[(idxHoy + offset) % ordenDias.length];
+      final clases = (AppData.horario[dia] ?? const <Slot>[])
+          .where((s) => s.tipo == TipoSlot.clase)
+          .toList()
+        ..sort((a, b) => a.minutos.compareTo(b.minutos));
+      if (clases.isNotEmpty) {
+        return (dia, clases.first);
+      }
+    }
+    return null;
+  }
+
   Widget _seccionHorario() {
-    final prox = AppData.horario['LUNES']
-        ?.where((s) => s.tipo == TipoSlot.clase)
-        .firstOrNull;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text('HORARIO • PRÓXIMA SESIÓN',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
-        const SizedBox(height: 12),
-        InkWell(
-          borderRadius: BorderRadius.circular(20),
-          onTap: prox == null
-              ? null
-              : () => Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => HorarioSalonScreen(
-                        salon: prox.lugar.toUpperCase().startsWith('SAL') ||
-                                prox.lugar.toUpperCase().startsWith('LAB')
-                            ? prox.lugar
-                            : 'SALÓN ${prox.lugar}',
-                        profesor: 'Juan Pérez',
-                        materia: prox.materia,
-                      ),
-                    ),
-                  ),
-          child: Container(
-            padding: const EdgeInsets.all(18),
-            decoration: BoxDecoration(
-              color: Colors.white,
+    return ValueListenableBuilder<int>(
+      valueListenable: AppData.horarioVersion,
+      builder: (_, _, _) {
+        final encontrada = _encontrarProximaClase();
+        final prox = encontrada?.$2;
+        final diaProx = encontrada?.$1;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('HORARIO • PRÓXIMA SESIÓN',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+            const SizedBox(height: 12),
+            InkWell(
               borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: const Color(0xFFE2E8F0)),
-            ),
-            child: prox == null
-                ? const Text('Sin clases programadas', style: TextStyle(color: Color(0xFF64748B)))
-                : Row(
-                    children: [
-                      Container(
-                        width: 100,
-                        padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 8),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF0F9FF),
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: kAzul, width: 1.5),
-                        ),
-                        child: Column(
-                          children: [
-                            Text(prox.materia,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(color: kAzul, fontWeight: FontWeight.w500)),
-                            const SizedBox(height: 6),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                              decoration: BoxDecoration(
-                                  color: kAzul, borderRadius: BorderRadius.circular(8)),
-                              child: Text(prox.grupo,
-                                  style: const TextStyle(
-                                      color: Colors.white, fontWeight: FontWeight.w700)),
-                            ),
-                          ],
+              onTap: prox == null
+                  ? null
+                  : () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => HorarioSalonScreen(
+                            salon: prox.lugar.toUpperCase().startsWith('SAL') ||
+                                    prox.lugar.toUpperCase().startsWith('LAB')
+                                ? prox.lugar
+                                : 'SALÓN ${prox.lugar}',
+                            profesor: AppData.docenteNombre.value,
+                            materia: prox.materia,
+                          ),
                         ),
                       ),
-                      const SizedBox(width: 18),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
+              child: Container(
+                padding: const EdgeInsets.all(18),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                ),
+                child: prox == null
+                    ? const Text('Sin clases programadas', style: TextStyle(color: Color(0xFF64748B)))
+                    : Row(
+                        children: [
+                          Container(
+                            width: 100,
+                            padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 8),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF0F9FF),
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(color: kAzul, width: 1.5),
+                            ),
+                            child: Column(
                               children: [
-                                const Icon(Icons.access_time_filled, color: kAzul, size: 20),
-                                const SizedBox(width: 8),
-                                Text('${prox.hora} - ${prox.fin}',
-                                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+                                Text(prox.materia,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(color: kAzul, fontWeight: FontWeight.w500)),
+                                const SizedBox(height: 6),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                  decoration: BoxDecoration(
+                                      color: kAzul, borderRadius: BorderRadius.circular(8)),
+                                  child: Text(prox.grupo,
+                                      style: const TextStyle(
+                                          color: Colors.white, fontWeight: FontWeight.w700)),
+                                ),
                               ],
                             ),
-                            const SizedBox(height: 6),
-                            const Text('Próxima clase programada',
-                                style: TextStyle(color: Color(0xFF64748B))),
-                            const SizedBox(height: 6),
-                            Text('Ubicación: ${prox.lugar}',
-                                style: const TextStyle(
-                                    fontWeight: FontWeight.w600, color: Color(0xFF334155))),
-                          ],
-                        ),
+                          ),
+                          const SizedBox(width: 18),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    const Icon(Icons.access_time_filled, color: kAzul, size: 20),
+                                    const SizedBox(width: 8),
+                                    Text('${prox.hora} - ${prox.fin}',
+                                        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+                                  ],
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  diaProx != null
+                                      ? 'Próxima clase · $diaProx'
+                                      : 'Próxima clase programada',
+                                  style: const TextStyle(color: Color(0xFF64748B)),
+                                ),
+                                const SizedBox(height: 6),
+                                Text('Ubicación: ${prox.lugar}',
+                                    style: const TextStyle(
+                                        fontWeight: FontWeight.w600, color: Color(0xFF334155))),
+                              ],
+                            ),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
-          ),
-        ),
-      ],
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }
