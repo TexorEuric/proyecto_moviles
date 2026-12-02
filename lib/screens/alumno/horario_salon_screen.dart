@@ -1,13 +1,17 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:proyecto_moviles/data/app_data.dart';
 import 'package:proyecto_moviles/screens/alumno/horarios_screen.dart';
 import 'package:proyecto_moviles/screens/profesor/directorio_screen.dart';
+import 'package:proyecto_moviles/services/supabase_config.dart';
+import 'package:proyecto_moviles/services/supabase_service.dart';
 
 /// ============================================================================
 /// INTERFAZ 1: HORARIO SALÓN
 /// ============================================================================
 
 class HorarioSalonScreen extends StatefulWidget {
+  final int? idLugar;
   final String salon;
   final List<String> salonesDisponibles;
   final String? horaReloj;
@@ -28,6 +32,7 @@ class HorarioSalonScreen extends StatefulWidget {
 
   const HorarioSalonScreen({
     super.key,
+    this.idLugar,
     this.salon = 'SALÓN 2001',
     this.salonesDisponibles = const [
       'SALÓN 1001',
@@ -63,6 +68,11 @@ class _HorarioSalonScreenState extends State<HorarioSalonScreen> {
   late String _horarioActual;
   late String _materiaActual;
 
+  int? _idLugarActual;
+  Map<String, int> _etiquetaAIdLugar = {};
+  bool _cargandoRemoto = false;
+  String? _infoAdicionalRemota;
+
   Timer? _relojTimer;
   late DateTime _fechaHora;
 
@@ -74,6 +84,7 @@ class _HorarioSalonScreenState extends State<HorarioSalonScreen> {
     _profesorActual = widget.profesor;
     _horarioActual = widget.horario;
     _materiaActual = widget.materia;
+    _idLugarActual = widget.idLugar;
 
     _fechaHora = DateTime.now();
     if (widget.horaReloj == null) {
@@ -84,6 +95,164 @@ class _HorarioSalonScreenState extends State<HorarioSalonScreen> {
           });
         }
       });
+    }
+
+    if (SupabaseConfig.isInitialized) {
+      AppData.lugares.addListener(_onLugaresCatalogoActualizado);
+      _sincronizarCatalogoYCargarHorario();
+    }
+  }
+
+  void _onLugaresCatalogoActualizado() {
+    if (!mounted) return;
+    _sincronizarCatalogoYCargarHorario();
+  }
+
+  String _formatearEtiquetaLugar(Map<String, dynamic> l) {
+    final tipo = (l['tipo'] ?? '').toString().toLowerCase();
+    final base = SupabaseService.nombreCortoLugar(l);
+    if (tipo == 'salon' && !base.toUpperCase().startsWith('SAL')) {
+      return 'SALÓN $base';
+    }
+    if (tipo == 'laboratorio' &&
+        !base.toUpperCase().startsWith('LAB') &&
+        RegExp(r'^\d').hasMatch(base)) {
+      return 'LAB. $base';
+    }
+    return base;
+  }
+
+  void _sincronizarCatalogoYCargarHorario() {
+    final lugs = AppData.lugares.value;
+    if (lugs.isEmpty) return;
+
+    final mapa = <String, int>{};
+    for (final l in lugs) {
+      final tipo = (l['tipo'] ?? '').toString().toLowerCase();
+      if (tipo != 'salon' && tipo != 'laboratorio') continue;
+      final id = (l['id_lugar'] as num?)?.toInt();
+      if (id == null) continue;
+      final etq = _formatearEtiquetaLugar(l);
+      mapa.putIfAbsent(etq, () => id);
+    }
+
+    if (mapa.isEmpty) return;
+
+    int? idResuelto = _idLugarActual ??
+        SupabaseService.buscarIdLugarEnCatalogo(_salonSeleccionado, lugs);
+    String etiquetaResuelta = _salonSeleccionado;
+
+    if (idResuelto != null) {
+      final match = mapa.entries.where((e) => e.value == idResuelto).firstOrNull;
+      if (match != null) {
+        etiquetaResuelta = match.key;
+      }
+    } else {
+      // Si el salón por defecto no existe en BD, selecciona el primero disponible (ej. SALÓN 2002)
+      final preferido = mapa.entries
+              .where((e) => e.key.contains('2002'))
+              .firstOrNull ??
+          mapa.entries.first;
+      etiquetaResuelta = preferido.key;
+      idResuelto = preferido.value;
+    }
+
+    setState(() {
+      _etiquetaAIdLugar = mapa;
+      _salonSeleccionado = etiquetaResuelta;
+      _idLugarActual = idResuelto;
+    });
+
+    unawaited(_cargarHorarioLugarRemoto(idResuelto));
+  }
+
+  Future<void> _cargarHorarioLugarRemoto(int idLugar) async {
+    if (!SupabaseConfig.isInitialized) return;
+    if (mounted) setState(() => _cargandoRemoto = true);
+
+    try {
+      final ahora = DateTime.now();
+      final diaHoy = SupabaseService.diaActualDb(ahora);
+      final diaConsulta =
+          (diaHoy == 'sabado' || diaHoy == 'domingo') ? 'lunes' : diaHoy;
+      final filas = await SupabaseService.obtenerHorariosLugar(
+        idLugar,
+        dia: diaConsulta,
+      );
+
+      if (!mounted) return;
+
+      final minAhora = ahora.hour * 60 + ahora.minute;
+      Map<String, dynamic>? enCurso;
+      Map<String, dynamic>? proximo;
+
+      for (final f in filas) {
+        final ini = SupabaseService.minutosDesdeHoraDb(
+          (f['hora_inicio'] ?? '').toString(),
+        );
+        final fin = SupabaseService.minutosDesdeHoraDb(
+          (f['hora_fin'] ?? '').toString(),
+        );
+        if (diaConsulta == diaHoy && minAhora >= ini && minAhora < fin) {
+          enCurso = f;
+          break;
+        }
+        if (proximo == null && (diaConsulta != diaHoy || ini > minAhora)) {
+          proximo = f;
+        }
+      }
+
+      if (enCurso != null) {
+        final profMap = enCurso['profesor'] as Map<String, dynamic>?;
+        final matMap = enCurso['materia'] as Map<String, dynamic>?;
+        final nomProf = profMap != null
+            ? '${profMap['nombre'] ?? ''} ${profMap['apellidos'] ?? ''}'.trim()
+            : 'Profesor asignado';
+        final iniStr = SupabaseService.formatearHoraCorta(
+          (enCurso['hora_inicio'] ?? '').toString(),
+        );
+        final finStr = SupabaseService.formatearHoraCorta(
+          (enCurso['hora_fin'] ?? '').toString(),
+        );
+        final grupo = (enCurso['grupo'] ?? '').toString();
+        final nomMat = matMap?['nombre']?.toString() ?? 'Asesoría';
+
+        setState(() {
+          _salonEstaLibre = false;
+          _profesorActual = nomProf;
+          _horarioActual = '$iniStr - $finStr';
+          _materiaActual = grupo.isNotEmpty ? '$nomMat ($grupo)' : nomMat;
+          _infoAdicionalRemota =
+              'En curso · ${SupabaseService.diaDesdeDb(diaConsulta)}';
+        });
+      } else {
+        String info = filas.isEmpty
+            ? 'Sin clases registradas (${SupabaseService.diaDesdeDb(diaConsulta)})'
+            : 'Libre en este momento';
+        if (proximo != null) {
+          final iniStr = SupabaseService.formatearHoraCorta(
+            (proximo['hora_inicio'] ?? '').toString(),
+          );
+          final finStr = SupabaseService.formatearHoraCorta(
+            (proximo['hora_fin'] ?? '').toString(),
+          );
+          final matMap = proximo['materia'] as Map<String, dynamic>?;
+          final nomMat = matMap?['nombre']?.toString() ?? 'Asesoría';
+          final prefijo = diaConsulta == diaHoy
+              ? 'Próxima clase'
+              : 'Próxima (${SupabaseService.diaDesdeDb(diaConsulta)})';
+          info = '$prefijo: $iniStr - $finStr · $nomMat';
+        }
+
+        setState(() {
+          _salonEstaLibre = true;
+          _infoAdicionalRemota = info;
+        });
+      }
+    } catch (e) {
+      debugPrint('[HorarioSalonScreen] Error cargando horario de lugar: $e');
+    } finally {
+      if (mounted) setState(() => _cargandoRemoto = false);
     }
   }
 
@@ -109,6 +278,9 @@ class _HorarioSalonScreenState extends State<HorarioSalonScreen> {
 
   @override
   void dispose() {
+    if (SupabaseConfig.isInitialized) {
+      AppData.lugares.removeListener(_onLugaresCatalogoActualizado);
+    }
     _relojTimer?.cancel();
     super.dispose();
   }
@@ -126,10 +298,13 @@ class _HorarioSalonScreenState extends State<HorarioSalonScreen> {
   }
 
   List<String> get _salonesOpciones {
-    if (!widget.salonesDisponibles.contains(_salonSeleccionado)) {
-      return [_salonSeleccionado, ...widget.salonesDisponibles];
+    final base = _etiquetaAIdLugar.isNotEmpty
+        ? _etiquetaAIdLugar.keys.toList()
+        : widget.salonesDisponibles;
+    if (!base.contains(_salonSeleccionado)) {
+      return [_salonSeleccionado, ...base];
     }
-    return widget.salonesDisponibles;
+    return base;
   }
 
   void _mostrarDialogoEditar(BuildContext context) {
@@ -220,7 +395,10 @@ class _HorarioSalonScreenState extends State<HorarioSalonScreen> {
     } else {
       Navigator.of(context).push(
         MaterialPageRoute(
-          builder: (_) => HorariosScreen(salon: _salonSeleccionado),
+          builder: (_) => HorariosScreen(
+            salon: _salonSeleccionado,
+            idLugar: _idLugarActual,
+          ),
         ),
       );
     }
@@ -363,10 +541,15 @@ class _HorarioSalonScreenState extends State<HorarioSalonScreen> {
                           ),
                           onChanged: (nuevo) {
                             if (nuevo != null) {
+                              final nuevoId = _etiquetaAIdLugar[nuevo];
                               setState(() {
                                 _salonSeleccionado = nuevo;
+                                _idLugarActual = nuevoId;
                               });
                               widget.onSalonChanged?.call(nuevo);
+                              if (nuevoId != null) {
+                                unawaited(_cargarHorarioLugarRemoto(nuevoId));
+                              }
                             }
                           },
                           items: _salonesOpciones.map((s) {
@@ -407,6 +590,37 @@ class _HorarioSalonScreenState extends State<HorarioSalonScreen> {
                   ],
                 ),
               ),
+              if (_cargandoRemoto) ...[
+                const SizedBox(height: 10),
+                const LinearProgressIndicator(minHeight: 3),
+              ] else if (_infoAdicionalRemota != null) ...[
+                const SizedBox(height: 12),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFEFF6FF),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: const Color(0xFFBFDBFE)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.schedule_rounded, size: 18, color: Color(0xFF1D4ED8)),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          _infoAdicionalRemota!,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF1E3A8A),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               const SizedBox(height: 22),
 
               // 2. Recuadro de PROFESOR, HORARIO y MATERIA (como en el boceto)

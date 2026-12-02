@@ -1,360 +1,202 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:proyecto_moviles/data/app_data.dart';
 import 'package:proyecto_moviles/screens/alumno/directorio_screen.dart';
+import 'package:proyecto_moviles/screens/alumno/edificio_screen.dart';
 import 'package:proyecto_moviles/screens/alumno/favoritos_screen.dart';
 import 'package:proyecto_moviles/screens/alumno/horario_salon_screen.dart';
 import 'package:proyecto_moviles/screens/alumno/horarios_screen.dart';
 import 'package:proyecto_moviles/screens/alumno/perfil_screen.dart';
 import 'package:proyecto_moviles/screens/contenedor_interfaces_verdes.dart';
+import 'package:proyecto_moviles/screens/pantallasnuevas/croquis_screen.dart';
+import 'package:proyecto_moviles/screens/pantallasnuevas/main.dart' as nuevas;
+import 'package:proyecto_moviles/screens/pantallasnuevas/models.dart';
 import 'package:proyecto_moviles/screens/profesor/directorio_screen.dart' as prof_dir;
+import 'package:proyecto_moviles/services/supabase_config.dart';
 
-/// Mapa virtual. Si [ubicar] no es null, muestra la ubicación de ese profesor.
-class MapaScreen extends StatelessWidget {
+/// Mapa virtual de ESCOM. Basado en el nuevo Croquis oficial (mampara física).
+/// Si [ubicar] no es null, muestra el pin y banner del profesor ubicado.
+class MapaScreen extends StatefulWidget {
   final Profesor? ubicar;
   const MapaScreen({super.key, this.ubicar});
 
-  // Rectángulos relativos (left, top, width, height) del plano.
-  static final Map<int, Rect> _zonas = {
-    1: Rect.fromLTWH(.04, .03, .36, .14),
-    3: Rect.fromLTWH(.60, .03, .36, .14),
-    2: Rect.fromLTWH(.04, .20, .36, .50),
-    4: Rect.fromLTWH(.60, .20, .36, .50),
-  };
-  static final Rect _gobierno = Rect.fromLTWH(.20, .78, .60, .12);
+  @override
+  State<MapaScreen> createState() => _MapaScreenState();
+}
 
-  void _ir(BuildContext context, Widget pantalla) =>
-      Navigator.of(context).push(MaterialPageRoute(builder: (_) => pantalla));
+class _MapaScreenState extends State<MapaScreen> {
+  late DateTime _fechaHora;
+  Timer? _relojTimer;
+  String? _profesorUbicadoId;
+  ProfesorDirectorio? _profesorUbicadoFallback;
+
+  @override
+  void initState() {
+    super.initState();
+    _fechaHora = DateTime.now();
+    _relojTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) {
+        setState(() => _fechaHora = DateTime.now());
+      }
+    });
+
+    if (widget.ubicar != null) {
+      _profesorUbicadoId = widget.ubicar!.id;
+      _profesorUbicadoFallback = _convertirAProfesorDirectorio(
+        widget.ubicar!,
+        AppData.favoritos.value.contains(widget.ubicar!.id),
+      );
+    }
+
+    if (SupabaseConfig.isInitialized) {
+      unawaited(AppData.refrescarProfesoresDesdeSupabase());
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant MapaScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.ubicar != oldWidget.ubicar) {
+      if (widget.ubicar != null) {
+        _profesorUbicadoId = widget.ubicar!.id;
+        _profesorUbicadoFallback = _convertirAProfesorDirectorio(
+          widget.ubicar!,
+          AppData.favoritos.value.contains(widget.ubicar!.id),
+        );
+      } else {
+        _profesorUbicadoId = null;
+        _profesorUbicadoFallback = null;
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _relojTimer?.cancel();
+    super.dispose();
+  }
+
+  String get _horaFormateada {
+    final h = _fechaHora.hour.toString().padLeft(2, '0');
+    final m = _fechaHora.minute.toString().padLeft(2, '0');
+    return '$h:$m';
+  }
+
+  ProfesorDirectorio _convertirAProfesorDirectorio(Profesor p, bool esFav) {
+    final partes = p.nombre.split(' ');
+    final nombres = partes.isNotEmpty ? partes.first : p.nombre;
+    final apellidos = partes.length > 1 ? partes.sublist(1).join(' ') : '';
+
+    return ProfesorDirectorio(
+      id: p.id,
+      nombres: nombres,
+      apellidos: apellidos,
+      idAcademia: p.academia,
+      departamento: 'Dpto. ${p.academia}',
+      idsMateriasActivas: p.materias,
+      nombresMateriasActivas: p.materias,
+      cubiculo: p.ubicacion,
+      edificioUbicacion: 'Edificio ${p.zona}',
+      correo: p.correo,
+      disponibilidad: switch (p.estado) {
+        Estado.libre => EstadoDisponibilidad.libre,
+        Estado.enClase => EstadoDisponibilidad.enClase,
+        Estado.asesoria => EstadoDisponibilidad.asesoria,
+        Estado.ocupado => EstadoDisponibilidad.ocupado,
+      },
+      esFavorito: esFav,
+    );
+  }
+
+  List<ProfesorDirectorio> _obtenerListaProfesores() {
+    final favs = AppData.favoritos.value;
+    return AppData.profesores
+        .map((p) => _convertirAProfesorDirectorio(p, favs.contains(p.id)))
+        .toList();
+  }
+
+  void _ir(Widget pantalla) {
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => pantalla));
+  }
+
+  void _seleccionarEdificio(String edif) {
+    _ir(VistaPorEdificioScreen(
+      edificioSeleccionado: edif,
+    ));
+  }
 
   @override
   Widget build(BuildContext context) {
-    final p = ubicar;
-    return Scaffold(
-      backgroundColor: kFondo,
-      body: SafeArea(
-        child: Stack(
-          children: [
-            Positioned.fill(
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(16, 16, 16, p == null ? 16 : 110),
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: const Color(0xFF1E293B), width: 2),
-                  ),
-                  child: _canvas(context),
+    return ValueListenableBuilder<List<Profesor>>(
+      valueListenable: AppData.profesoresNotifier,
+      builder: (_, _, _) {
+        return ValueListenableBuilder<Set<String>>(
+          valueListenable: AppData.favoritos,
+          builder: (_, favs, _) {
+            final listaProfesores = _obtenerListaProfesores();
+            ProfesorDirectorio? profUbicadoVivo;
+            if (_profesorUbicadoId != null) {
+              for (final p in listaProfesores) {
+                if (p.id == _profesorUbicadoId) {
+                  profUbicadoVivo = p;
+                  break;
+                }
+              }
+              profUbicadoVivo ??= _profesorUbicadoFallback;
+            }
+
+            return CroquisEscomScreen(
+              profesores: listaProfesores,
+              profesorUbicado: profUbicadoVivo,
+              horaOficial: _horaFormateada,
+              onSeleccionarEdificio: _seleccionarEdificio,
+              onIrADirectorio: () => _ir(const DirectorioScreen()),
+              onIrAFavoritos: () => _ir(const FavoritosScreen()),
+              onIrAPerfil: () => _ir(const PerfilScreen()),
+              onUbicarProfesor: (prof) {
+                setState(() {
+                  _profesorUbicadoId = prof.id;
+                  _profesorUbicadoFallback = prof;
+                });
+              },
+              onToggleFavorito: (id) => AppData.toggleFavorito(id),
+              actions: [
+                IconButton(
+                  tooltip: 'Vista por Edificios (Pisos y Aulas)',
+                  icon: const Icon(Icons.domain_rounded, color: Color(0xFF026AA7)),
+                  onPressed: () => _ir(const VistaPorEdificioScreen()),
                 ),
-              ),
-            ),
-            if (p == null) ...[
-              Positioned(
-                top: 24,
-                left: 24,
-                child: Column(
-                  children: [
-                    _boton(
-                      Icons.star,
-                      () => _ir(context, const FavoritosScreen()),
-                      iconColor: Colors.amber,
-                      tooltip: 'Favoritos',
-                    ),
-                    const SizedBox(height: 10),
-                    _boton(
-                      Icons.person,
-                      () => _ir(context, const PerfilScreen()),
-                      tooltip: 'Mi Perfil',
-                    ),
-                  ],
+                IconButton(
+                  tooltip: 'Horario de Salón',
+                  icon: const Icon(Icons.meeting_room_rounded, color: Color(0xFF026AA7)),
+                  onPressed: () => _ir(const HorarioSalonScreen()),
                 ),
-              ),
-              Positioned(
-                top: 24,
-                right: 24,
-                child: Column(
-                  children: [
-                    _boton(
-                      Icons.meeting_room_rounded,
-                      () => _ir(context, const HorarioSalonScreen()),
-                      tooltip: 'Horario de Salón',
-                    ),
-                    const SizedBox(height: 10),
-                    _boton(
-                      Icons.timeline_rounded,
-                      () => _ir(context, const HorariosScreen()),
-                      tooltip: 'Línea de tiempo de horarios',
-                    ),
-                  ],
+                IconButton(
+                  tooltip: 'Línea de tiempo de horarios',
+                  icon: const Icon(Icons.timeline_rounded, color: Color(0xFF026AA7)),
+                  onPressed: () => _ir(const HorariosScreen()),
                 ),
-              ),
-              Positioned(
-                bottom: 24,
-                left: 24,
-                child: _boton(
-                  Icons.dashboard_customize_outlined,
-                  () => _ir(context, const ContenedorInterfacesVerdes()),
+                IconButton(
+                  tooltip: 'Directorio departamental',
+                  icon: const Icon(Icons.badge_outlined, color: Color(0xFF026AA7)),
+                  onPressed: () => _ir(const prof_dir.DirectorioScreen()),
+                ),
+                IconButton(
                   tooltip: 'Panel integrado de salones y directorio',
+                  icon: const Icon(Icons.dashboard_customize_outlined, color: Color(0xFF026AA7)),
+                  onPressed: () => _ir(const ContenedorInterfacesVerdes()),
                 ),
-              ),
-              Positioned(
-                bottom: 24,
-                right: 24,
-                child: Column(
-                  children: [
-                    _boton(
-                      Icons.badge_outlined,
-                      () => _ir(context, const prof_dir.DirectorioScreen()),
-                      tooltip: 'Directorio departamental',
-                    ),
-                    const SizedBox(height: 10),
-                    _boton(
-                      Icons.search,
-                      () => _ir(context, const DirectorioScreen()),
-                      tooltip: 'Directorio de profesores',
-                    ),
-                  ],
+                IconButton(
+                  tooltip: 'Hub Integral ESCOM',
+                  icon: const Icon(Icons.hub_rounded, color: Color(0xFF026AA7)),
+                  onPressed: () => _ir(const nuevas.HubPrincipalUnificado()),
                 ),
-              ),
-            ] else ...[
-              Positioned(
-                top: 24,
-                left: 24,
-                child: _boton(Icons.arrow_back, () => Navigator.of(context).pop(),
-                    tooltip: 'Volver'),
-              ),
-              Positioned(top: 24, right: 24, child: _leyenda(p)),
-              Positioned(
-                left: 16,
-                right: 16,
-                bottom: 16,
-                child: _infoProfesor(p, context),
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _canvas(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, c) {
-        final w = c.maxWidth, h = c.maxHeight;
-        final p = ubicar;
-
-        Widget caja(
-          Rect r,
-          String texto, {
-          bool resaltar = false,
-          VoidCallback? onTap,
-        }) =>
-            Positioned(
-              left: r.left * w,
-              top: r.top * h,
-              width: r.width * w,
-              height: r.height * h,
-              child: Material(
-                color: Colors.transparent,
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(6),
-                  onTap: onTap,
-                  child: Container(
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: resaltar ? const Color(0xFFDBEAFE) : Colors.white,
-                      border: Border.all(color: const Color(0xFF334155), width: 1.5),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Text(
-                      texto,
-                      style: const TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+                const SizedBox(width: 4),
+              ],
             );
-
-        return Stack(
-          children: [
-            for (final e in _zonas.entries)
-              caja(
-                e.value,
-                '${e.key}',
-                resaltar: p?.zona == e.key,
-                onTap: () => _ir(
-                  context,
-                  HorarioSalonScreen(salon: 'SALÓN ${e.key}001'),
-                ),
-              ),
-            caja(
-              _gobierno,
-              'Gobierno',
-              onTap: () => _ir(
-                context,
-                const prof_dir.DirectorioScreen(),
-              ),
-            ),
-            if (p != null) _marcador(p, w, h),
-          ],
+          },
         );
       },
-    );
-  }
-
-  Widget _marcador(Profesor p, double w, double h) {
-    final z = _zonas[p.zona]!;
-    final cx = (z.center.dx + p.dx * z.width / 2) * w;
-    final cy = (z.center.dy + p.dy * z.height / 2) * h;
-    final color = p.estado.color;
-    return Positioned(
-      left: cx - 20,
-      top: cy - 20,
-      width: 40,
-      height: 40,
-      child: Container(
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: color.withValues(alpha: 0.2),
-          border: Border.all(color: color, width: 1.5),
-        ),
-        child: Center(
-          child: Container(
-            width: 14,
-            height: 14,
-            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _boton(
-    IconData icon,
-    VoidCallback onTap, {
-    Color iconColor = Colors.white,
-    String? tooltip,
-  }) {
-    final btn = Material(
-      color: kAzul,
-      shape: const CircleBorder(),
-      elevation: 3,
-      child: InkWell(
-        customBorder: const CircleBorder(),
-        onTap: onTap,
-        child: SizedBox(width: 48, height: 48, child: Icon(icon, color: iconColor)),
-      ),
-    );
-    if (tooltip != null) {
-      return Tooltip(message: tooltip, child: btn);
-    }
-    return btn;
-  }
-
-  Widget _leyenda(Profesor p) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: const Color(0xFFCBD5E1)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.circle, size: 10, color: p.estado.color),
-              const SizedBox(width: 6),
-              const Text('Ubicación actual', style: TextStyle(fontSize: 11)),
-            ],
-          ),
-          const SizedBox(height: 4),
-          const Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.square, size: 10, color: Color(0xFFBFDBFE)),
-              SizedBox(width: 6),
-              Text('Edificio del profesor', style: TextStyle(fontSize: 11)),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _infoProfesor(Profesor p, BuildContext context) {
-    return Card(
-      elevation: 3,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(14),
-        onTap: () => _ir(
-          context,
-          HorarioSalonScreen(
-            salon: p.ubicacion.toUpperCase().contains('SAL')
-                ? p.ubicacion
-                : 'SALÓN ${p.zona}001',
-            profesor: p.nombre,
-            materia: p.materias.isNotEmpty ? p.materias.first : 'Asesoría / Clase',
-          ),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Row(
-            children: [
-              const CircleAvatar(
-                backgroundColor: Color(0xFFE0F2FE),
-                child: Icon(Icons.person, color: kAzul),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(p.nombre,
-                        style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16)),
-                    Text('Ubicación: ${p.ubicacion} · Edificio ${p.zona}',
-                        style: const TextStyle(color: Color(0xFF64748B), fontSize: 13)),
-                  ],
-                ),
-              ),
-              Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Row(
-                    children: [
-                      Icon(Icons.circle, size: 10, color: p.estado.color),
-                      const SizedBox(width: 4),
-                      Text(p.estado.label,
-                          style: TextStyle(
-                              color: p.estado.color, fontWeight: FontWeight.w600)),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  const Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        'Ver salón',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: kAzul,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      Icon(Icons.chevron_right, size: 14, color: kAzul),
-                    ],
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
     );
   }
 }

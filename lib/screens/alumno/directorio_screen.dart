@@ -21,7 +21,22 @@ class _DirectorioScreenState extends State<DirectorioScreen> {
   String _materia = _todasMat;
 
   @override
+  void initState() {
+    super.initState();
+    AppData.profesoresNotifier.addListener(_onProfesoresUpdated);
+  }
+
+  void _onProfesoresUpdated() {
+    if (!mounted) return;
+    setState(() {
+      if (!_academias.contains(_academia)) _academia = _todasAcad;
+      if (!_materias.contains(_materia)) _materia = _todasMat;
+    });
+  }
+
+  @override
   void dispose() {
+    AppData.profesoresNotifier.removeListener(_onProfesoresUpdated);
     _busqueda.dispose();
     super.dispose();
   }

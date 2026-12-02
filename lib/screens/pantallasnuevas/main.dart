@@ -1141,7 +1141,7 @@ class _HubPrincipalUnificadoState extends State<HubPrincipalUnificado> {
         backgroundColor: Colors.white,
         elevation: 8,
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-        indicatorColor: const Color(0xFF026AA7).withOpacity(0.14),
+        indicatorColor: const Color(0xFF026AA7).withValues(alpha: 0.14),
         destinations: const [
           NavigationDestination(
             icon: Icon(Icons.map_outlined),

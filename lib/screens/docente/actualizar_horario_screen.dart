@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:proyecto_moviles/data/app_data.dart';
+import 'package:proyecto_moviles/services/supabase_config.dart';
+import 'package:proyecto_moviles/services/supabase_service.dart';
 
 class ActualizarHorarioScreen extends StatefulWidget {
   const ActualizarHorarioScreen({super.key});
@@ -13,13 +15,31 @@ class _ActualizarHorarioScreenState extends State<ActualizarHorarioScreen> {
 
   Estado _estado = AppData.docenteEstado.value;
   final _cubiculo = TextEditingController(text: AppData.docenteCubiculo.value);
+  int? _idLugarCubiculo = AppData.docenteIdLugar.value;
   bool _editandoCubiculo = false;
+  bool _guardando = false;
   String _dia = 'LUNES';
 
+  late final Set<int> _idsOriginales;
+
   // Copia de trabajo: solo se guarda al presionar "Guardar cambios".
-  final Map<String, List<Slot>> _horario = {
-    for (final e in AppData.horario.entries) e.key: [for (final s in e.value) s.copy()],
-  };
+  late final Map<String, List<Slot>> _horario;
+
+  @override
+  void initState() {
+    super.initState();
+    _horario = {
+      for (final d in _dias)
+        d: [
+          for (final s in (AppData.horario[d] ?? const <Slot>[])) s.copy(),
+        ],
+    };
+    _idsOriginales = {
+      for (final lista in AppData.horario.values)
+        for (final s in lista)
+          if (s.idHorario != null) s.idHorario!,
+    };
+  }
 
   List<Slot> get _slots => _horario[_dia]!;
 
@@ -47,7 +67,7 @@ class _ActualizarHorarioScreenState extends State<ActualizarHorarioScreen> {
                 for (final c in cursos)
                   SimpleDialogOption(
                     onPressed: () => Navigator.pop(ctx, c),
-                    child: Text('${c.materia} · ${c.grupo}'),
+                    child: Text('${c.materia} · ${c.grupo} (${c.lugar})'),
                   ),
               ],
       ),
@@ -62,22 +82,28 @@ class _ActualizarHorarioScreenState extends State<ActualizarHorarioScreen> {
       s.materia = c.materia;
       s.grupo = c.grupo;
       s.lugar = c.lugar;
+      s.idMateria = c.idMateria;
+      s.idLugar = c.idLugar;
     });
   }
 
   void _quitarClase(Slot s) => setState(() {
         s.tipo = TipoSlot.sinClase;
         s.materia = s.grupo = s.lugar = '';
+        s.idMateria = null;
+        s.idLugar = null;
       });
 
   void _quitarHora(Slot s) => setState(() => _slots.remove(s));
 
   Future<void> _agregarHora() async {
-    final t = await showTimePicker(context: context, initialTime: const TimeOfDay(hour: 9, minute: 0));
+    final t = await showTimePicker(
+      context: context,
+      initialTime: const TimeOfDay(hour: 9, minute: 0),
+    );
     if (t == null) return;
-    var h = t.hourOfPeriod;
-    if (h == 0) h = 12;
-    final hora = '${h.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+    final hora =
+        '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
     if (_slots.any((s) => s.hora == hora)) return;
     setState(() {
       _slots.add(Slot(hora, TipoSlot.libre));
@@ -112,21 +138,39 @@ class _ActualizarHorarioScreenState extends State<ActualizarHorarioScreen> {
     }
   }
 
-  void _guardar() {
-    AppData.docenteEstado.value = _estado;
-    final c = _cubiculo.text.trim();
-    if (c.isNotEmpty) AppData.docenteCubiculo.value = c;
-    AppData.horario
-      ..clear()
-      ..addAll(_horario);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: const Text('Cambios guardados'),
-        backgroundColor: Colors.teal.shade700,
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
-    Navigator.of(context).pop();
+  Future<void> _guardar() async {
+    setState(() => _guardando = true);
+    try {
+      await AppData.guardarDatosYHorarioDocente(
+        estado: _estado,
+        textoCubiculo: _cubiculo.text.trim(),
+        idLugarCubiculo: _idLugarCubiculo,
+        horarioNuevo: _horario,
+        idsOriginales: _idsOriginales,
+      );
+
+      if (!mounted) return;
+      final remoto = SupabaseConfig.isInitialized && (AppData.idProfesorActual ?? 0) > 0;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(remoto ? 'Cambios guardados en Supabase' : 'Cambios guardados'),
+          backgroundColor: Colors.teal.shade700,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      Navigator.of(context).pop();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(SupabaseService.traducirError(e).message),
+          backgroundColor: const Color(0xFFDC2626),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _guardando = false);
+    }
   }
 
   // ---------- UI ----------
@@ -220,10 +264,21 @@ class _ActualizarHorarioScreenState extends State<ActualizarHorarioScreen> {
                 width: double.infinity,
                 height: 54,
                 child: ElevatedButton.icon(
-                  onPressed: _guardar,
-                  icon: const Icon(Icons.save),
-                  label: const Text('Guardar cambios',
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+                  onPressed: _guardando ? null : _guardar,
+                  icon: _guardando
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(Icons.save),
+                  label: Text(
+                    _guardando ? 'Guardando...' : 'Guardar cambios',
+                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                  ),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: kAzul,
                     foregroundColor: Colors.white,
@@ -239,6 +294,10 @@ class _ActualizarHorarioScreenState extends State<ActualizarHorarioScreen> {
   }
 
   Widget _tarjetaDatos() {
+    final cubiculosDb = AppData.cubiculos.value;
+    final idValidoEnDb = _idLugarCubiculo != null &&
+        cubiculosDb.any((c) => (c['id_lugar'] as num).toInt() == _idLugarCubiculo);
+
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -299,37 +358,77 @@ class _ActualizarHorarioScreenState extends State<ActualizarHorarioScreen> {
                 width: 112,
                 child: Text('Cubículo:', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500)),
               ),
-              Expanded(
-                child: TextField(
-                  controller: _cubiculo,
-                  readOnly: !_editandoCubiculo,
-                  decoration: InputDecoration(
-                    filled: true,
-                    fillColor: const Color(0xFFF8FAFC),
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-                    border: OutlineInputBorder(
+              if (cubiculosDb.isNotEmpty)
+                Expanded(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF8FAFC),
                       borderRadius: BorderRadius.circular(12),
-                      borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+                      border: Border.all(color: const Color(0xFFCBD5E1)),
                     ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+                    child: DropdownButtonHideUnderline(
+                      child: DropdownButton<int>(
+                        value: idValidoEnDb ? _idLugarCubiculo : null,
+                        hint: Text(_cubiculo.text.isNotEmpty ? _cubiculo.text : 'Seleccionar cubículo'),
+                        isExpanded: true,
+                        items: [
+                          for (final c in cubiculosDb)
+                            DropdownMenuItem<int>(
+                              value: (c['id_lugar'] as num).toInt(),
+                              child: Text(
+                                SupabaseService.etiquetaLugar(c),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                        ],
+                        onChanged: (v) {
+                          if (v == null) return;
+                          final row = cubiculosDb.firstWhere(
+                            (c) => (c['id_lugar'] as num).toInt() == v,
+                          );
+                          setState(() {
+                            _idLugarCubiculo = v;
+                            _cubiculo.text = SupabaseService.nombreCortoLugar(row);
+                          });
+                        },
+                      ),
+                    ),
+                  ),
+                )
+              else ...[
+                Expanded(
+                  child: TextField(
+                    controller: _cubiculo,
+                    readOnly: !_editandoCubiculo,
+                    decoration: InputDecoration(
+                      filled: true,
+                      fillColor: const Color(0xFFF8FAFC),
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+                      ),
                     ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              Material(
-                color: const Color(0xFFF8FAFC),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  side: const BorderSide(color: Color(0xFFCBD5E1)),
+                const SizedBox(width: 8),
+                Material(
+                  color: const Color(0xFFF8FAFC),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    side: const BorderSide(color: Color(0xFFCBD5E1)),
+                  ),
+                  child: IconButton(
+                    icon: Icon(_editandoCubiculo ? Icons.check : Icons.edit),
+                    onPressed: () => setState(() => _editandoCubiculo = !_editandoCubiculo),
+                  ),
                 ),
-                child: IconButton(
-                  icon: Icon(_editandoCubiculo ? Icons.check : Icons.edit),
-                  onPressed: () => setState(() => _editandoCubiculo = !_editandoCubiculo),
-                ),
-              ),
+              ],
             ],
           ),
         ],
@@ -358,7 +457,12 @@ class _ActualizarHorarioScreenState extends State<ActualizarHorarioScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(s.materia, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500)),
-                    Text('Grupo ${s.grupo}', style: const TextStyle(fontSize: 12, color: kAzul)),
+                    Text(
+                      s.lugar.isNotEmpty
+                          ? 'Grupo ${s.grupo} · ${s.lugar}'
+                          : 'Grupo ${s.grupo}',
+                      style: const TextStyle(fontSize: 12, color: kAzul),
+                    ),
                   ],
                 ),
               ),
@@ -388,8 +492,12 @@ class _ActualizarHorarioScreenState extends State<ActualizarHorarioScreen> {
             children: [
               Icon(Icons.check_circle, color: verde, size: 20),
               SizedBox(width: 8),
-              Text('Hora Libre (Disponible)',
-                  style: TextStyle(color: Color(0xFF15803D), fontWeight: FontWeight.w500)),
+              Expanded(
+                child: Text(
+                  'Hora Libre / Asesoría (Disponible)',
+                  style: TextStyle(color: Color(0xFF15803D), fontWeight: FontWeight.w500),
+                ),
+              ),
             ],
           ),
         );
@@ -406,7 +514,12 @@ class _ActualizarHorarioScreenState extends State<ActualizarHorarioScreen> {
             children: [
               Icon(Icons.remove_circle_outline, color: Color(0xFF64748B), size: 20),
               SizedBox(width: 8),
-              Text('Sin clase (No disponible)', style: TextStyle(color: Color(0xFF64748B))),
+              Expanded(
+                child: Text(
+                  'Sin clase (No disponible)',
+                  style: TextStyle(color: Color(0xFF64748B)),
+                ),
+              ),
             ],
           ),
         );

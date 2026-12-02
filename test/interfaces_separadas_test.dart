@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:proyecto_moviles/data/app_data.dart';
 import 'package:proyecto_moviles/screens/alumno/detalle_profesor_screen.dart';
+import 'package:proyecto_moviles/screens/alumno/edificio_screen.dart';
 import 'package:proyecto_moviles/screens/alumno/horario_salon_screen.dart';
 import 'package:proyecto_moviles/screens/alumno/horarios_screen.dart';
 import 'package:proyecto_moviles/screens/alumno/mapa_screen.dart';
@@ -137,5 +138,17 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('HORARIO SALÓN'), findsOneWidget);
+  });
+
+  testWidgets('VistaPorEdificioScreen renders correctly standalone and shows buildings/floors', (WidgetTester tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: VistaPorEdificioScreen(),
+      ),
+    );
+
+    expect(find.text('Edificio: 2'), findsOneWidget);
+    expect(find.text('Planta Baja'), findsWidgets);
+    expect(find.text('HORARIOS'), findsWidgets);
   });
 }

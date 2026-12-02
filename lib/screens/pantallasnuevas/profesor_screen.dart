@@ -125,7 +125,7 @@ class InicioProfesorScreen extends StatelessWidget {
                         ),
                         Switch.adaptive(
                           value: estaLibre,
-                          activeColor: const Color(0xFF16A34A),
+                          activeTrackColor: const Color(0xFF16A34A),
                           onChanged: (val) {
                             onDisponibilidadChanged(
                               val
@@ -169,7 +169,7 @@ class InicioProfesorScreen extends StatelessWidget {
                 child: ListView.separated(
                   scrollDirection: Axis.horizontal,
                   itemCount: cursos.length,
-                  separatorBuilder: (_, __) => const SizedBox(width: 12),
+                  separatorBuilder: (_, _) => const SizedBox(width: 12),
                   itemBuilder: (context, index) {
                     final c = cursos[index];
                     return Container(
@@ -427,7 +427,7 @@ class _ActualizarDatosProfesorScreenState
                   ),
                   Expanded(
                     child: DropdownButtonFormField<EstadoDisponibilidad>(
-                      value: _disponibilidadSeleccionada,
+                      initialValue: _disponibilidadSeleccionada,
                       decoration: const InputDecoration(
                         border: OutlineInputBorder(),
                         isDense: true,
@@ -509,7 +509,7 @@ class _ActualizarDatosProfesorScreenState
               Expanded(
                 child: ListView.separated(
                   itemCount: bloques.length,
-                  separatorBuilder: (_, __) => const Divider(height: 1),
+                  separatorBuilder: (_, _) => const Divider(height: 1),
                   itemBuilder: (context, index) {
                     final b = bloques[index];
                     return ListTile(

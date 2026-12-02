@@ -125,12 +125,6 @@ class _DirectorioDepartamentoScreenState
     return filtrados;
   }
 
-  void _reiniciarAPaginaUno() {
-    setState(() {
-      _paginaActual = 1;
-    });
-  }
-
   void _limpiarFiltros() {
     setState(() {
       _nombreCtrl.clear();
@@ -596,7 +590,7 @@ class _DirectorioDepartamentoScreenState
                       )
                     : ListView.separated(
                         itemCount: profesoresPaginaActual.length,
-                        separatorBuilder: (_, __) => const SizedBox(height: 10),
+                        separatorBuilder: (_, _) => const SizedBox(height: 10),
                         itemBuilder: (context, index) {
                           final prof = profesoresPaginaActual[index];
                           final indiceOriginal = widget.profesores.indexWhere(
